@@ -1,0 +1,728 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ULTRON — Núcleo Holográfico</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 48%, #071324 0%, #030711 58%, #010206 100%);
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      color: #dbeafe;
+      user-select: none;
+    }
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    .hud-top {
+      position: fixed;
+      top: 16px;
+      left: 20px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      z-index: 10;
+      pointer-events: none;
+      opacity: 0.85;
+    }
+    .hud-badge {
+      padding: 6px 12px;
+      border: 1px solid rgba(56, 189, 248, 0.28);
+      background: rgba(5, 13, 28, 0.55);
+      border-radius: 999px;
+      font-size: 12px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: #7dd3fc;
+      backdrop-filter: blur(4px);
+    }
+    .hud-controls {
+      position: fixed;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 8px 12px;
+      border-radius: 14px;
+      background: rgba(4, 10, 22, 0.68);
+      border: 1px solid rgba(251, 191, 36, 0.22);
+      z-index: 10;
+      font-size: 12px;
+    }
+    .hud-controls button {
+      background: rgba(14, 116, 144, 0.25);
+      color: #e0f2fe;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      padding: 6px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: all 0.18s ease;
+      font-size: 12px;
+    }
+    .hud-controls button:hover {
+      background: rgba(245, 158, 11, 0.22);
+      border-color: rgba(251, 191, 36, 0.55);
+      color: #fef3c7;
+    }
+    .hud-controls button.active {
+      background: rgba(245, 158, 11, 0.32);
+      border-color: #fbbf24;
+      color: #fffbeb;
+      box-shadow: 0 0 12px rgba(251, 191, 36, 0.25);
+    }
+    .slider-box {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 0 6px;
+      color: #bae6fd;
+    }
+    .slider-box input[type="range"] {
+      width: 90px;
+      accent-color: #fbbf24;
+      cursor: pointer;
+    }
+    #fallback-msg {
+      display: none;
+      position: fixed;
+      inset: 0;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 24px;
+      background: #030711;
+      color: #fca5a5;
+      z-index: 20;
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-container"></div>
+
+  <div class="hud-top">
+    <div class="hud-badge">ULTRON // NÚCLEO DE PLASMA</div>
+    <div class="hud-badge" id="state-label">ESTADO: REPOUSO</div>
+  </div>
+
+  <div class="hud-controls" id="test-controls">
+    <button id="btn-idle" class="active" onclick="setUltronState('idle')">Repouso</button>
+    <button id="btn-thinking" onclick="setUltronState('thinking')">Pensando</button>
+    <button id="btn-speaking" onclick="setUltronState('speaking')">Falando</button>
+    <div class="slider-box">
+      <label for="audio-slider">Áudio:</label>
+      <input id="audio-slider" type="range" min="0" max="100" value="0" oninput="setAudioLevel(this.value / 100)" />
+    </div>
+  </div>
+
+  <div id="fallback-msg">
+    <div>
+      <h2>WebGL indisponível neste navegador</h2>
+      <p>Verifique se a aceleração gráfica está ativa no navegador ou no PyQt6 WebEngine.</p>
+    </div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.169.0/build/three.module.js"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+    const container = document.getElementById('canvas-container');
+    const stateLabel = document.getElementById('state-label');
+
+    // Estado controlado externamente (via Python/PyQt6 no futuro) ou pelos botões de teste
+    const ultronControl = {
+      state: 'idle', // 'idle' | 'thinking' | 'speaking'
+      audioLevel: 0.0, // 0.0 a 1.0
+      smoothedAudio: 0.0,
+      energyBoost: 1.0
+    };
+
+    window.setUltronState = function (newState) {
+      if (!['idle', 'thinking', 'speaking'].includes(newState)) return;
+      ultronControl.state = newState;
+
+      const mapPt = {
+        idle: 'REPOUSO',
+        thinking: 'PENSANDO',
+        speaking: 'FALANDO'
+      };
+      stateLabel.textContent = `ESTADO: ${mapPt[newState]}`;
+
+      ['idle', 'thinking', 'speaking'].forEach((s) => {
+        const btn = document.getElementById(`btn-${s}`);
+        if (btn) btn.classList.toggle('active', s === newState);
+      });
+    };
+
+    window.setAudioLevel = function (val) {
+      ultronControl.audioLevel = Math.max(0, Math.min(1, Number(val) || 0));
+    };
+
+    // Oculta controles manuais se passar ?hud=0 na URL (útil ao embutir no PyQt6)
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('hud') === '0') {
+      document.getElementById('test-controls').style.display = 'none';
+    }
+
+    let renderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        alpha: true,
+        powerPreference: 'default' // Respeita Intel HD Graphics 4600
+      });
+    } catch (err) {
+      document.getElementById('fallback-msg').style.display = 'flex';
+      throw err;
+    }
+
+    // Limita pixel ratio a 1.5 para manter alta fluidez em GPU integrada
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+    container.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(
+      45,
+      window.innerWidth / window.innerHeight,
+      0.1,
+      100
+    );
+    camera.position.set(0, 0, 5.2);
+
+    const holoGroup = new THREE.Group();
+    scene.add(holoGroup);
+
+    // -------------------------------------------------------------------------
+    // 1. NÚCLEO DE PLASMA 3D TURBULENTO (Shader procedural orgânico)
+    // -------------------------------------------------------------------------
+    const plasmaUniforms = {
+      uTime: { value: 0 },
+      uAudio: { value: 0 },
+      uTurbulence: { value: 1.0 },
+      uColorBlue: { value: new THREE.Color('#1d9bf0') },
+      uColorCyan: { value: new THREE.Color('#7dd3fc') },
+      uColorGold: { value: new THREE.Color('#fbbf24') },
+      uColorWhite: { value: new THREE.Color('#fffbeb') },
+      uColorRed: { value: new THREE.Color('#ef4444') }
+    };
+
+    const plasmaVertexShader = /* glsl */ `
+      uniform float uTime;
+      uniform float uAudio;
+      uniform float uTurbulence;
+
+      varying vec3 vNormal;
+      varying vec3 vPos;
+      varying vec3 vViewDir;
+      varying float vDisp;
+
+      // Hash & Value Noise 3D leve para deformação orgânica
+      float hash(vec3 p) {
+        p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
+        p *= 17.0;
+        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+      }
+
+      float noise3D(vec3 x) {
+        vec3 i = floor(x);
+        vec3 f = fract(x);
+        f = f * f * (3.0 - 2.0 * f);
+
+        return mix(
+          mix(
+            mix(hash(i + vec3(0,0,0)), hash(i + vec3(1,0,0)), f.x),
+            mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x),
+            f.y
+          ),
+          mix(
+            mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x),
+            mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x),
+            f.y
+          ),
+          f.z
+        );
+      }
+
+      float fbm(vec3 p) {
+        float val = 0.0;
+        float amp = 0.52;
+        for (int i = 0; i < 4; i++) {
+          val += amp * noise3D(p);
+          p = p * 2.07 + vec3(0.41, -0.29, 0.63);
+          amp *= 0.5;
+        }
+        return val;
+      }
+
+      void main() {
+        vec3 dir = normalize(position);
+        float t = uTime * (0.55 + uAudio * 1.15);
+
+        float n1 = fbm(dir * 2.3 + vec3(t * 0.6, -t * 0.45, t * 0.5));
+        float n2 = fbm(dir * 4.6 - vec3(t * 0.8, t * 0.7, -t * 0.55));
+        float combined = (n1 * 0.68 + n2 * 0.32) - 0.48;
+
+        float disp = combined * (0.24 + uAudio * 0.22) * uTurbulence;
+        vDisp = disp;
+
+        vec3 displacedPos = position + dir * disp;
+        vec4 worldPosition = modelMatrix * vec4(displacedPos, 1.0);
+
+        vPos = displacedPos;
+        vNormal = normalize(normalMatrix * normal);
+        vViewDir = normalize(cameraPosition - worldPosition.xyz);
+
+        gl_Position = projectionMatrix * viewMatrix * worldPosition;
+      }
+    `;
+
+    const plasmaFragmentShader = /* glsl */ `
+      uniform float uTime;
+      uniform float uAudio;
+      uniform float uTurbulence;
+      uniform vec3 uColorBlue;
+      uniform vec3 uColorCyan;
+      uniform vec3 uColorGold;
+      uniform vec3 uColorWhite;
+      uniform vec3 uColorRed;
+
+      varying vec3 vNormal;
+      varying vec3 vPos;
+      varying vec3 vViewDir;
+      varying float vDisp;
+
+      float hash(vec3 p) {
+        p = fract(p * 0.3183099 + vec3(0.17, 0.59, 0.31));
+        p *= 17.0;
+        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+      }
+
+      float noise3D(vec3 x) {
+        vec3 i = floor(x);
+        vec3 f = fract(x);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(
+            mix(hash(i + vec3(0,0,0)), hash(i + vec3(1,0,0)), f.x),
+            mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x),
+            f.y
+          ),
+          mix(
+            mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x),
+            mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x),
+            f.y
+          ),
+          f.z
+        );
+      }
+
+      float fbm(vec3 p) {
+        float val = 0.0;
+        float amp = 0.5;
+        for (int i = 0; i < 4; i++) {
+          val += amp * noise3D(p);
+          p = p * 2.13 + vec3(-0.37, 0.52, 0.24);
+          amp *= 0.5;
+        }
+        return val;
+      }
+
+      // Filamentos de energia / veias caóticas sobre o núcleo
+      float filamentPattern(vec3 p) {
+        float nA = fbm(p * 3.4 + vec3(uTime * 0.4, -uTime * 0.3, uTime * 0.25));
+        float nB = fbm(p * 5.2 - vec3(uTime * 0.5, uTime * 0.35, -uTime * 0.4));
+        float ridge = 1.0 - abs(nA - nB) * 5.2;
+        return smoothstep(0.68, 0.99, ridge);
+      }
+
+      void main() {
+        vec3 p = normalize(vPos);
+        float t = uTime * (0.45 + uAudio * 0.9);
+
+        float plasmaNoise = fbm(p * 2.9 + vec3(t * 0.55, t * 0.35, -t * 0.45));
+        float detailNoise = fbm(p * 6.5 - vec3(t * 0.9, -t * 0.7, t * 0.6));
+        float filaments = filamentPattern(p);
+
+        // Mistura azul -> ciano -> dourado -> branco quente
+        float goldMix = smoothstep(0.42, 0.78, plasmaNoise + vDisp * 1.35 + uAudio * 0.16);
+        vec3 col = mix(uColorBlue, uColorCyan, smoothstep(0.2, 0.65, detailNoise));
+        col = mix(col, uColorGold, goldMix * 0.85);
+
+        // Núcleo incandescente branco/dourado no centro e cristas de energia
+        float hotSpots = smoothstep(0.66, 0.92, plasmaNoise * 0.7 + detailNoise * 0.3 + filaments * 0.35);
+        col = mix(col, uColorWhite, hotSpots * 0.78);
+
+        // Fios/filamentos brilhantes atravessando o plasma
+        col += mix(uColorCyan, uColorGold, 0.45) * filaments * (0.85 + uAudio * 0.6);
+
+        // Pequenos detalhes vermelhos pontuais (acentos sutis de energia)
+        float redSeed = noise3D(p * 9.5 + vec3(uTime * 0.7, -uTime * 0.6, uTime * 0.5));
+        float redSpark = smoothstep(0.84, 0.95, redSeed) * smoothstep(0.45, 0.85, detailNoise);
+        col = mix(col, uColorRed, redSpark * 0.75);
+
+        // Fresnal para profundidade e borda energética transparente
+        float ndotv = clamp(abs(dot(normalize(vNormal), normalize(vViewDir))), 0.0, 1.0);
+        float rim = pow(1.0 - ndotv, 1.85);
+        col += mix(uColorBlue, uColorGold, 0.35) * rim * 0.65;
+
+        float alpha = clamp(0.56 + hotSpots * 0.25 + filaments * 0.18 + rim * 0.18, 0.45, 0.94);
+        gl_FragColor = vec4(col * (1.05 + uAudio * 0.45), alpha);
+      }
+    `;
+
+    const coreGeo = new THREE.SphereGeometry(1.18, 72, 72);
+    const coreMat = new THREE.ShaderMaterial({
+      uniforms: plasmaUniforms,
+      vertexShader: plasmaVertexShader,
+      fragmentShader: plasmaFragmentShader,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending
+    });
+    const coreMesh = new THREE.Mesh(coreGeo, coreMat);
+    holoGroup.add(coreMesh);
+
+    // -------------------------------------------------------------------------
+    // 2. HALO VOLUMÉTRICO SUAVE (Sem bordas duras nem anéis geométricos)
+    // -------------------------------------------------------------------------
+    const haloUniforms = {
+      uTime: { value: 0 },
+      uAudio: { value: 0 },
+      uColorOuter: { value: new THREE.Color('#0284c7') },
+      uColorInner: { value: new THREE.Color('#f59e0b') }
+    };
+
+    const haloVertexShader = /* glsl */ `
+      varying vec3 vNormal;
+      varying vec3 vViewDir;
+      varying vec3 vLocalPos;
+
+      void main() {
+        vLocalPos = position;
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vNormal = normalize(normalMatrix * normal);
+        vViewDir = normalize(cameraPosition - worldPos.xyz);
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `;
+
+    const haloFragmentShader = /* glsl */ `
+      uniform float uTime;
+      uniform float uAudio;
+      uniform vec3 uColorOuter;
+      uniform vec3 uColorInner;
+
+      varying vec3 vNormal;
+      varying vec3 vViewDir;
+      varying vec3 vLocalPos;
+
+      void main() {
+        float viewDot = clamp(dot(normalize(vNormal), normalize(vViewDir)), 0.0, 1.0);
+        float glow = pow(viewDot, 2.7);
+        float pulse = 0.88 + 0.12 * sin(uTime * 2.2 + vLocalPos.y * 2.5) + uAudio * 0.25;
+        vec3 col = mix(uColorOuter, uColorInner, 0.28 + 0.22 * sin(uTime * 1.4));
+        float alpha = glow * 0.34 * pulse;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `;
+
+    const haloGeo = new THREE.SphereGeometry(1.75, 40, 40);
+    const haloMat = new THREE.ShaderMaterial({
+      uniforms: haloUniforms,
+      vertexShader: haloVertexShader,
+      fragmentShader: haloFragmentShader,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.BackSide
+    });
+    const haloMesh = new THREE.Mesh(haloGeo, haloMat);
+    holoGroup.add(haloMesh);
+
+    // -------------------------------------------------------------------------
+    // 3. FIOS DE ENERGIA ATRAVESSANDO O NÚCLEO & DESCARGAS RAMIFICADAS
+    //    (Curvas orgânicas com ruído, sem órbitas circulares)
+    // -------------------------------------------------------------------------
+    function pseudoRandom(seed) {
+      const x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+      return x - Math.floor(x);
+    }
+
+    const filamentArcs = [];
+    const arcCount = 14;
+
+    for (let i = 0; i < arcCount; i++) {
+      const segments = 36;
+      const positions = new Float32Array((segments + 1) * 3);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+
+      const isGold = i % 3 === 0;
+      const isRedAccent = i === 6 || i === 12;
+      const colorHex = isRedAccent ? 0xf87171 : isGold ? 0xfbbf24 : 0x38bdf8;
+
+      const mat = new THREE.LineBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: isRedAccent ? 0.45 : 0.65,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+
+      const line = new THREE.Line(geo, mat);
+      holoGroup.add(line);
+
+      filamentArcs.push({
+        line,
+        geo,
+        mat,
+        seed: i * 19.37 + 3.1,
+        crossesCore: i < 6, // Alguns atravessam o núcleo, outros fazem descargas externas
+        phase: pseudoRandom(i + 1) * Math.PI * 2,
+        speed: 1.1 + pseudoRandom(i + 10) * 1.8
+      });
+    }
+
+    function updateArcs(elapsed, audio) {
+      for (const arc of filamentArcs) {
+        const posAttr = arc.geo.getAttribute('position');
+        const t = elapsed * arc.speed + arc.phase;
+
+        // Pontos âncora aleatórios/orgânicos em torno e através do núcleo
+        const theta1 = pseudoRandom(arc.seed + Math.floor(t * 0.4)) * Math.PI * 2 + Math.sin(t) * 0.6;
+        const phi1 = Math.acos(2 * pseudoRandom(arc.seed + 7.1 + Math.floor(t * 0.4)) - 1);
+
+        const rStart = arc.crossesCore ? 1.15 : 1.02;
+        const start = new THREE.Vector3(
+          rStart * Math.sin(phi1) * Math.cos(theta1),
+          rStart * Math.cos(phi1),
+          rStart * Math.sin(phi1) * Math.sin(theta1)
+        );
+
+        const theta2 = theta1 + 1.1 + Math.cos(t * 0.8) * 1.4;
+        const phi2 = Math.max(0.15, Math.min(Math.PI - 0.15, phi1 + Math.sin(t * 0.7) * 1.3));
+        const rEnd = arc.crossesCore ? 1.15 : 1.45 + pseudoRandom(arc.seed + 3.3) * 0.75;
+
+        const end = new THREE.Vector3(
+          rEnd * Math.sin(phi2) * Math.cos(theta2),
+          rEnd * Math.cos(phi2),
+          rEnd * Math.sin(phi2) * Math.sin(theta2)
+        );
+
+        const segs = posAttr.count - 1;
+        for (let s = 0; s <= segs; s++) {
+          const u = s / segs;
+          // Arco que curva para fora ou atravessa o centro
+          const base = new THREE.Vector3().lerpVectors(start, end, u);
+          if (!arc.crossesCore) {
+            const archLift = Math.sin(u * Math.PI) * (0.35 + audio * 0.25);
+            base.addScaledVector(base.clone().normalize(), archLift);
+          }
+
+          // Deslocamento caótico/irregular ao longo do fio
+          const envelope = Math.sin(u * Math.PI);
+          const jitterAmp = (0.14 + audio * 0.18) * envelope;
+          const jx = Math.sin(u * 13.0 + t * 5.2 + arc.seed) * jitterAmp;
+          const jy = Math.cos(u * 17.0 - t * 4.7 + arc.seed * 1.7) * jitterAmp;
+          const jz = Math.sin(u * 11.0 + t * 6.1 - arc.seed * 0.8) * jitterAmp;
+
+          posAttr.setXYZ(s, base.x + jx, base.y + jy, base.z + jz);
+        }
+
+        posAttr.needsUpdate = true;
+
+        // Cintilação natural de descarga elétrica
+        const flicker = 0.5 + 0.5 * Math.sin(t * 9.0 + Math.cos(t * 4.3));
+        arc.mat.opacity = Math.min(
+          0.92,
+          (0.16 + flicker * 0.42 + audio * 0.28) * (arc.crossesCore ? 0.85 : 1.0)
+        );
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. PARTÍCULAS EM DIFERENTES PROFUNDIDADES (Azul, Dourado, Branco, Vermelho)
+    // -------------------------------------------------------------------------
+    const particleCount = 460;
+    const pPositions = new Float32Array(particleCount * 3);
+    const pColors = new Float32Array(particleCount * 3);
+    const pBaseRadii = new Float32Array(particleCount);
+    const pThetas = new Float32Array(particleCount);
+    const pPhis = new Float32Array(particleCount);
+    const pSpeeds = new Float32Array(particleCount);
+
+    const cBlue = new THREE.Color('#38bdf8');
+    const cGold = new THREE.Color('#fbbf24');
+    const cWhite = new THREE.Color('#f8fafc');
+    const cRed = new THREE.Color('#ef4444');
+
+    for (let i = 0; i < particleCount; i++) {
+      // Distribuição em várias profundidades (do núcleo até a nuvem externa)
+      const depthFactor = Math.pow(pseudoRandom(i * 5.1 + 1.2), 0.72);
+      const radius = 0.85 + depthFactor * 2.55;
+      const theta = pseudoRandom(i * 9.3 + 2.4) * Math.PI * 2;
+      const phi = Math.acos(2 * pseudoRandom(i * 13.7 + 4.8) - 1);
+
+      pBaseRadii[i] = radius;
+      pThetas[i] = theta;
+      pPhis[i] = phi;
+      pSpeeds[i] = 0.25 + pseudoRandom(i * 3.9 + 8.1) * 0.65;
+
+      pPositions[i * 3] = radius * Math.sin(phi) * Math.cos(theta);
+      pPositions[i * 3 + 1] = radius * Math.cos(phi);
+      pPositions[i * 3 + 2] = radius * Math.sin(phi) * Math.sin(theta);
+
+      const rCol = pseudoRandom(i * 17.1 + 6.5);
+      let chosen = cBlue;
+      if (rCol > 0.94) chosen = cRed; // Detalhes vermelhos sutis
+      else if (rCol > 0.64) chosen = cGold;
+      else if (rCol > 0.45) chosen = cWhite;
+
+      pColors[i * 3] = chosen.r;
+      pColors[i * 3 + 1] = chosen.g;
+      pColors[i * 3 + 2] = chosen.b;
+    }
+
+    const particlesGeo = new THREE.BufferGeometry();
+    particlesGeo.setAttribute('position', new THREE.BufferAttribute(pPositions, 3));
+    particlesGeo.setAttribute('color', new THREE.BufferAttribute(pColors, 3));
+
+    const particlesMat = new THREE.PointsMaterial({
+      size: 0.048,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.82,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+
+    const particlePoints = new THREE.Points(particlesGeo, particlesMat);
+    holoGroup.add(particlePoints);
+
+    // -------------------------------------------------------------------------
+    // 5. LOOP PRINCIPAL DE ANIMAÇÃO (Estados: idle, thinking, speaking)
+    // -------------------------------------------------------------------------
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const elapsed = clock.getElapsedTime();
+
+      // Determina alvo de energia conforme estado + áudio real/simulado
+      let targetAudio = ultronControl.audioLevel;
+      let targetTurbulence = 1.0;
+      let speedMult = 1.0;
+
+      if (ultronControl.state === 'thinking') {
+        targetTurbulence = 1.35;
+        speedMult = 1.55;
+        const thoughtPulse = 0.22 + 0.16 * Math.sin(elapsed * 5.5) * Math.cos(elapsed * 2.3);
+        targetAudio = Math.max(targetAudio, thoughtPulse);
+      } else if (ultronControl.state === 'speaking') {
+        targetTurbulence = 1.25;
+        speedMult = 1.35;
+        // Se não há nível externo alto, cria modulação orgânica de fala
+        const speechWave =
+          0.35 +
+          0.35 * Math.abs(Math.sin(elapsed * 9.2)) * (0.5 + 0.5 * Math.cos(elapsed * 4.1));
+        targetAudio = Math.max(targetAudio, speechWave);
+      } else {
+        // Repouso: respiração calma e orgânica
+        targetTurbulence = 0.92;
+        speedMult = 0.85;
+        const idleBreath = 0.06 + 0.05 * Math.sin(elapsed * 1.7);
+        targetAudio = Math.max(targetAudio, idleBreath);
+      }
+
+      ultronControl.smoothedAudio += (targetAudio - ultronControl.smoothedAudio) * Math.min(1, dt * 10);
+      const audio = ultronControl.smoothedAudio;
+
+      plasmaUniforms.uTime.value = elapsed * speedMult;
+      plasmaUniforms.uAudio.value = audio;
+      plasmaUniforms.uTurbulence.value = targetTurbulence;
+
+      haloUniforms.uTime.value = elapsed * speedMult;
+      haloUniforms.uAudio.value = audio;
+
+      // Pulsação suave do núcleo com o áudio
+      const pulseScale = 1.0 + audio * 0.16;
+      coreMesh.scale.setScalar(pulseScale);
+      haloMesh.scale.setScalar(1.0 + audio * 0.22);
+
+      // Rotação lenta e orgânica do conjunto (sem eixos rígidos de órbita)
+      holoGroup.rotation.y += dt * 0.16 * speedMult;
+      holoGroup.rotation.x = Math.sin(elapsed * 0.35) * 0.18;
+
+      // Atualiza fios e descargas irregulares
+      updateArcs(elapsed, audio);
+
+      // Atualiza partículas em profundidade com deriva orgânica
+      const pPosAttr = particlesGeo.getAttribute('position');
+      for (let i = 0; i < particleCount; i++) {
+        const baseR = pBaseRadii[i];
+        const drift = Math.sin(elapsed * pSpeeds[i] + i) * (0.08 + audio * 0.14);
+        const r = (baseR + drift) * (1.0 + audio * 0.08);
+        const theta = pThetas[i] + elapsed * 0.08 * pSpeeds[i] * speedMult;
+        const phi = pPhis[i] + Math.cos(elapsed * 0.12 * pSpeeds[i] + i) * 0.06;
+
+        pPosAttr.setXYZ(
+          i,
+          r * Math.sin(phi) * Math.cos(theta),
+          r * Math.cos(phi),
+          r * Math.sin(phi) * Math.sin(theta)
+        );
+      }
+      pPosAttr.needsUpdate = true;
+      particlesMat.size = 0.044 + audio * 0.025;
+
+      renderer.render(scene, camera);
+    }
+
+    animate();
+
+    // Redimensionamento responsivo
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
+
+<style id="ultron-dark-override">
+/* === DARK OVERRIDE === */
+html, body {
+    background: radial-gradient(circle at 50% 45%, #11151e 0%, #07080b 68%, #040507 100%) !important;
+    color: #dce2ec !important;
+    overflow: hidden;
+}
+</style>
+
+</body>
+</html>

@@ -1,0 +1,14 @@
+.venv/
+backups/
+__pycache__/
+*.pyc
+*.pyo
+*.mp3
+*.wav
+*.log
+.env
+historico_conversas.json
+vosk-model-small-pt-0.3/
+*.onnx
+pt_BR-*-medium.onnx.json
+*.zip
